@@ -1,5 +1,5 @@
 // Financiera: guarda la app en el teléfono para abrirla sin señal.
-const V = 'pa-v2';
+const V = 'pa-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './firebase-config.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', e => {

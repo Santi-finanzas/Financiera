@@ -201,9 +201,11 @@ function header(){const r=resumen(mes);$('#ttl').textContent='Te entra en '+fm(m
 
 // Patrimonio por socio: lo que tiene en la calle (su parte del capital que falta volver) contra lo que puso de su bolsillo.
 const TIPOS_CAP={aporte:'Aporte de capital',reinversion:'Reinversión',retiro:'Retiro'};
+// Parte (0 a 1) del socio i en un cheque. Los cheques sin reparto cargado son enteros del dueño de la app.
+const parteCh=(x,i)=>Array.isArray(x.part)?(+x.part[i]||0)/100:i===+cfg.yo?1:0;
 function patrimonio(){const n=cfg.socios.length,yo=+cfg.yo,calle=Array(n).fill(0),porC=Array(n).fill(0),ap=Array(n).fill(0),re=Array(n).fill(0);
  for(const c of creditos){const e=est(c);if(e.fin)continue;for(let i=0;i<n;i++){const p=(+(c.part||[])[i]||0)/100;if(!p)continue;if(esInt(c)){calle[i]+=e.saldo*p;porC[i]+=e.saldo*p}else{const rest=Math.max(0,c.cuotas-e.pag);calle[i]+=(+c.monto||0)*rest/(c.cuotas||1)*p;porC[i]+=(+c.valorCuota||0)*rest*p}}}
- const chq=cheques.filter(x=>x.estado==='En cartera');if(calle[yo]!=null){calle[yo]+=chq.reduce((a,x)=>a+(+x.entregado||0),0);porC[yo]+=chq.reduce((a,x)=>a+(+x.monto||0),0)}
+ const chq=cheques.filter(x=>x.estado==='En cartera');for(let i=0;i<n;i++)for(const x of chq){calle[i]+=(+x.entregado||0)*parteCh(x,i);porC[i]+=(+x.monto||0)*parteCh(x,i)}
  for(const m of capCfg.movs||[]){const i=+m.socio;if(ap[i]==null)continue;if(m.tipo==='aporte')ap[i]+=+m.monto||0;else if(m.tipo==='retiro')ap[i]-=+m.monto||0;else if(m.tipo==='reinversion')re[i]+=+m.monto||0}
  return{calle,porC,ap,re,gen:calle.map((v,i)=>v-ap[i])}}
 function fCapital(){abrir(`<h3>Aporte, reinversión o retiro</h3><form id="fcap" class="f">
@@ -221,13 +223,13 @@ function vInicio(){const r=resumen(mes),yo=+cfg.yo,pag=creditos.filter(c=>activo
  const pol=creditos.filter(c=>c.estado!=='cancelado'&&c.seguro&&c.seguro.vencimiento).map(c=>({c,d:dias(hoy(),c.seguro.vencimiento)})).filter(o=>o.d<=30).sort((a,b)=>a.d-b.d);
  let capC=0,porC=0;for(const c of creditos){const e=est(c);if(e.fin)continue;const p=(+(c.part||[])[yo]||0)/100;if(esInt(c)){capC+=e.saldo*p;porC+=e.saldo*p;continue}const rest=Math.max(0,c.cuotas-e.pag);capC+=(+c.monto||0)*rest/(c.cuotas||1)*p;porC+=(+c.valorCuota||0)*rest*p}
  const prox7=creditos.map(c=>({c,e:est(c)})).filter(o=>!o.e.fin&&o.e.venc&&dias(hoy(),o.e.venc)>=0&&dias(hoy(),o.e.venc)<=7).sort((a,b)=>String(a.e.venc).localeCompare(b.e.venc));
- const chq=cheques.filter(x=>x.estado==='En cartera'),chCap=chq.reduce((a,x)=>a+(+x.entregado||0),0),chCob=chq.reduce((a,x)=>a+(+x.monto||0),0);
+ const chq=cheques.filter(x=>x.estado==='En cartera'),chCap=chq.reduce((a,x)=>a+(+x.entregado||0)*parteCh(x,yo),0),chCob=chq.reduce((a,x)=>a+(+x.monto||0)*parteCh(x,yo),0);
  const pv=chq.filter(x=>chEst(x)==='porvencer'||chEst(x)==='vencido').sort((a,b)=>String(a.fechaPago).localeCompare(b.fechaPago));
  const dep=chq.filter(x=>chEst(x)==='aldia'||(chEst(x)==='antes'&&dias(hoy(),x.fechaPago)<=7)).sort((a,b)=>String(a.fechaPago).localeCompare(b.fechaPago)).map(x=>({x}));
  return `${pv.length?`<h2 style="margin-top:0">⚠ Cheques por vencerse</h2>${pv.map(itemH).join('')}`:''}<div class="pk"><span class="note" style="color:inherit">Tu capital en la calle</span><div class="big num" style="font-size:clamp(30px,9vw,42px)">${$m(capC+chCap)}</div>
- <table><tr><td>En créditos (tu parte)</td><td class="num">${$m(capC)}</td></tr><tr><td>En cheques en cartera</td><td class="num">${$m(chCap)}</td></tr>
+ <table><tr><td>En créditos (tu parte)</td><td class="num">${$m(capC)}</td></tr><tr><td>En cheques en cartera (tu parte)</td><td class="num">${$m(chCap)}</td></tr>
  <tr><td>Te falta cobrar en total</td><td class="num"><b>${$m(porC+chCob)}</b></td></tr><tr><td>Ganancia por cobrar</td><td class="num">${$m(porC+chCob-capC-chCap)}</td></tr></table>
- <p class="note">Capital: lo que pusiste y todavía no volvió. Por cobrar: cuotas restantes (tu parte) más cheques a cobrar.</p></div>
+ <p class="note">Capital: lo que pusiste y todavía no volvió. Por cobrar: cuotas restantes y cheques a cobrar, siempre tu parte.</p></div>
  ${(()=>{const P=patrimonio(),i=yo;const filas=cfg.socios.map((s,k)=>P.ap[k]||P.re[k]||P.calle[k]?`<tr><td>${esc(s)}</td><td class="num">${$m(P.ap[k])}</td><td class="num">${$m(P.re[k])}</td><td class="num">${$m(P.calle[k])}</td><td class="num"><b>${$m(P.gen[k])}</b></td></tr>`:'').join('');
   return `<h2>Tu patrimonio</h2><div class="grid3"><div class="stat"><span>Aporte de tu bolsillo</span><b class="num">${$m(P.ap[i])}</b></div><div class="stat"><span>Lo generó la financiera</span><b class="num">${$m(P.gen[i])}</b></div><div class="stat"><span>Reinvertido</span><b class="num">${$m(P.re[i])}</b></div></div>
   <p class="note">Patrimonio hoy: ${$m(P.calle[i])} en la calle (con lo que falta cobrar llega a ${$m(P.porC[i])}). Lo generado es el patrimonio menos lo que pusiste de tu bolsillo.</p>
@@ -276,7 +278,7 @@ function vCobros(){const L=cobros.filter(x=>String(x.fecha).slice(0,7)===mes).so
 const chEst=x=>{if(x.estado!=='En cartera')return'otro';const d=dias(hoy(),x.fechaPago);return d>0?'antes':d>=-23?'aldia':d>=-30?'porvencer':'vencido'};
 function itemH(x){const d=dias(hoy(),x.fechaPago),e=chEst(x),q=30+d;
  const tag=e==='otro'?`<span class="tag ${x.estado==='Rechazado'?'red':''}">${esc(x.estado)}</span>`:e==='antes'?`<span class="tag az">Al día en ${d} d</span>`:e==='aldia'?`<span class="tag ok">Al día · vence en ${q} d</span>`:e==='porvencer'?`<span class="tag ${q<=2?'red':'am'}">${q?'Se vence en '+q+' d':'Se vence hoy'}</span>`:`<span class="tag red">Vencido hace ${-q} d</span>`;
- return `<button class="item ${({aldia:'okc',vencido:'vnc',antes:'azc',porvencer:q<=2?'vnc':'amc'})[e]||''}" data-h="${esc(x.id)}"><div class="l1"><span>${esc(x.cliente)}</span>${tag}</div><div class="l2"><span>${esc([x.banco,x.numero&&'N° '+x.numero,x.librador].filter(Boolean).join(' · ')||'Sin datos del cheque')}</span><span class="num">${$m(x.monto)}</span></div><div class="l2"><span>Fecha ${fd(x.fechaPago)}${e==='antes'||e==='aldia'?' · vence '+fd(addD(x.fechaPago,30)):''} · ganancia ${$m(x.interes)}</span><span>entregaste ${$m(x.entregado)}</span></div></button>`}
+ return `<button class="item ${({aldia:'okc',vencido:'vnc',antes:'azc',porvencer:q<=2?'vnc':'amc'})[e]||''}" data-h="${esc(x.id)}"><div class="l1"><span>${esc(x.cliente)}</span>${tag}</div><div class="l2"><span>${esc([x.banco,x.numero&&'N° '+x.numero,x.librador].filter(Boolean).join(' · ')||'Sin datos del cheque')}</span><span class="num">${$m(x.monto)}</span></div><div class="l2"><span>Fecha ${fd(x.fechaPago)}${e==='antes'||e==='aldia'?' · vence '+fd(addD(x.fechaPago,30)):''} · ganancia ${$m(x.interes)}</span><span>entregaste ${$m(x.entregado)}</span></div>${Array.isArray(x.part)?`<div class="l2"><span>${esc(cfg.socios.map((s,i)=>+x.part[i]?`${s} ${+x.part[i]}%`:'').filter(Boolean).join(' · '))}</span></div>`:''}</button>`}
 function vCheques(){const car=cheques.filter(x=>x.estado==='En cartera');const L=[...cheques].sort((a,b)=>(a.estado==='En cartera'?0:1)-(b.estado==='En cartera'?0:1)||String(a.fechaPago).localeCompare(b.fechaPago));
  const gm=cheques.filter(x=>String(x.fechaCambio).slice(0,7)===mes).reduce((a,x)=>a+(+x.interes||0),0);
  return `<div class="grid3"><div class="stat"><span>En cartera a cobrar</span><b class="num">${$m(car.reduce((a,x)=>a+(+x.monto||0),0))}</b></div><div class="stat"><span>Ganancia pendiente</span><b class="num">${$m(car.reduce((a,x)=>a+(+x.interes||0),0))}</b></div><div class="stat"><span>Ganancia cambiados en ${fm(mes)}</span><b class="num">${$m(gm)}</b></div></div>
@@ -295,6 +297,7 @@ function fCheque(id){const x=cheques.find(k=>k.id===id)||{fechaCambio:hoy(),esta
  <div class="calc" id="hc"></div>
  <label>Estado<select name="estado">${['En cartera','Depositado','Cobrado','Rechazado'].map(o=>`<option ${o===x.estado?'selected':''}>${o}</option>`).join('')}</select></label>
  <label>Nota<input name="nota" value="${esc(x.nota)}"></label>
+ <fieldset class="w"><legend>Participación de cada socio (%)</legend><div class="f">${cfg.socios.map((n,i)=>`<label>${esc(n)}<input name="p${i}" type="number" step="0.01" inputmode="decimal" value="${esc(parteCh(x,i)*100)}"></label>`).join('')}</div></fieldset>
  <p class="err w"></p>
  <div class="btns w">${id?`<button class="btn del" type="button" data-delh="${esc(id)}">Eliminar</button>`:''}<button class="btn alt" type="button" data-x="1">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>`);calcH()}
 function calcH(campo){const f=$('#fh');if(!f)return;const g=n=>+f.elements[n].value||0;const d=f.elements.fechaPago.value&&f.elements.fechaCambio.value?dias(f.elements.fechaCambio.value,f.elements.fechaPago.value):0;
@@ -604,8 +607,8 @@ document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target
   else{delete obj.interes;delete obj.capital}
   if(!(obj.cuota||obj.seguro||obj.recargo))throw'Cargá al menos un monto.';
   await guardar('cobros',id,obj);cerrar()}
- else if(f.id==='fh'){const id=f.dataset.id||uid(),viejo=cheques.find(k=>k.id===id)||{};
-  const obj={id,cliente:v('cliente'),librador:v('librador'),banco:v('banco'),numero:v('numero'),monto:+v('monto')||0,tasa:v('tasa')===''?'':+v('tasa'),fechaCambio:v('fechaCambio'),fechaPago:v('fechaPago'),interes:+v('interes')||0,entregado:+v('entregado')||0,estado:v('estado'),nota:v('nota'),creado:viejo.creado||Date.now()};
+ else if(f.id==='fh'){const id=f.dataset.id||uid(),viejo=cheques.find(k=>k.id===id)||{};const part=cfg.socios.map((_,i)=>+v('p'+i)||0);if(Math.abs(part.reduce((a,b)=>a+b,0)-100)>.01)throw'La participación tiene que sumar 100%.';
+  const obj={id,cliente:v('cliente'),librador:v('librador'),banco:v('banco'),numero:v('numero'),monto:+v('monto')||0,tasa:v('tasa')===''?'':+v('tasa'),fechaCambio:v('fechaCambio'),fechaPago:v('fechaPago'),interes:+v('interes')||0,entregado:+v('entregado')||0,estado:v('estado'),nota:v('nota'),part,creado:viejo.creado||Date.now()};
   await guardar('cheques',id,obj);cerrar()}
  else if(f.id==='fl'){const b=f.querySelector('button[type=submit]');b.disabled=true;b.textContent='Entrando…';try{await FB.entrar(v('email'),f.elements.pass.value)}catch(e){b.disabled=false;b.textContent='Entrar';throw errAuth(e)}}
  else if(f.id==='fcap'){if(!(+v('monto')>0))throw'Cargá el monto.';await guardarCap([...(capCfg.movs||[]),{id:uid(),socio:+v('socio'),tipo:v('tipo'),monto:+v('monto'),fecha:v('fecha'),nota:v('nota')}]);fCapital()}
@@ -637,7 +640,8 @@ function suscribir(){const tm=setTimeout(()=>{if(db&&!(listo.c&&listo.k)){$('#ap
  subs=[db.doc('config/main').onSnapshot(s=>{if(s.exists){const d=s.data();cfg={...DEF,...d}}listo.g=1;ok()},fallo),
  db.collection('creditos').onSnapshot(s=>{creditos=s.docs.map(d=>({...d.data(),id:d.id}));byId=Object.fromEntries(creditos.map(c=>[c.id,c]));listo.c=1;ok()},fallo),
  db.collection('cheques').onSnapshot(s=>{cheques=s.docs.map(d=>({...d.data(),id:d.id}));ok()},fallo),
- db.collection('cobros').onSnapshot(s=>{cobros=s.docs.map(d=>({...d.data(),id:d.id}));cobIdx=null;listo.k=1;ok()},fallo),
+ // Un cobro en cero está anulado: no se muestra ni cuenta.
+ db.collection('cobros').onSnapshot(s=>{cobros=s.docs.map(d=>({...d.data(),id:d.id})).filter(x=>+x.cuota||+x.seguro||+x.recargo);cobIdx=null;listo.k=1;ok()},fallo),
  db.doc('config/capital').onSnapshot(s=>{capBloq=false;capCfg=s.exists?{movs:[],...s.data()}:{movs:[]};ok()},e=>{console.error(e);capBloq=true;render()}),
  db.doc('config/seguros').onSnapshot(s=>{segBloq=false;segCfg=s.exists?{pagos:{},...s.data()}:{pagos:{}};ok()},e=>{console.error(e);segBloq=true;render()})]}
 (async()=>{$('#app').innerHTML='<p class="empty">Cargando…</p>';
