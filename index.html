@@ -154,15 +154,19 @@ function est(c){if(esInt(c)){const saldo=saldoDe(c);let pag=0,prox=1;while(estCu
 // Cuotas (o intereses) que vencen en el mes y no están saldadas.
 function pendMes(m){const r=[];for(const c of creditos){if(c.estado==='cancelado'||!c.primeraCuota)continue;if(esInt(c)&&est(c).fin)continue;const N=esInt(c)?600:+c.cuotas||0;
  for(let k=1;k<=N;k++){const v=venceC(c,k),vm=v.slice(0,7);if(vm>m)break;if(vm===m){const e=estCuota(c,k);if(!e.ok)r.push({c,k,v,monto:e.falta||cuotaAct(c)})}}}return r}
-function reparto(m){const n=cfg.socios.length,cob=Array(n).fill(0),rec=Array(n).fill(0),seg=Array(n).fill(0),corr=Array(n).fill(0);let cant=0;
- for(const x of cobros){if(String(x.fecha).slice(0,7)!==m)continue;const c=byId[x.creditoId];if(!c)continue;const i=+x.cobro;if(cob[i]==null)continue;cant++;const b=+x.cuota||0;cob[i]+=b;rec[i]+=+x.recargo||0;seg[i]+=+x.seguro||0;for(let j=0;j<n;j++)corr[j]+=b*(+(c.part||[])[j]||0)/100}
+// Socios que ya recibieron su parte de un cobro (campo "pagados"): esa plata no vuelve a entrar en las cuentas.
+const yaPago=(x,i)=>i!==+x.cobro&&Array.isArray(x.pagados)&&x.pagados.some(k=>+k===i);
+const nomPag=x=>{const c=byId[x.creditoId]||{};return cfg.socios.filter((_,i)=>yaPago(x,i)&&+(c.part||[])[i]>0)};
+function reparto(m){const n=cfg.socios.length,cob=Array(n).fill(0),rec=Array(n).fill(0),seg=Array(n).fill(0),corr=Array(n).fill(0),dif=Array(n).fill(0),ya=[];let cant=0;
+ for(const x of cobros){if(String(x.fecha).slice(0,7)!==m)continue;const c=byId[x.creditoId];if(!c)continue;const i=+x.cobro;if(cob[i]==null)continue;cant++;const b=+x.cuota||0;cob[i]+=b;rec[i]+=+x.recargo||0;seg[i]+=+x.seguro||0;for(let j=0;j<n;j++){const s=b*(+(c.part||[])[j]||0)/100;corr[j]+=s;if(s&&yaPago(x,j)){dif[i]-=s;dif[j]+=s;ya.push({de:i,a:j,m:s,cliente:c.cliente})}}}
  const pend=pendMes(m),pn=Array(n).fill(0),pm=Array(n).fill(0);for(const p of pend){const i=+p.c.admin;if(pn[i]!=null){pn[i]++;pm[i]+=p.monto}}
- return{cob,rec,seg,corr,neto:cob.map((v,i)=>v-corr[i]),pend,pn,pm,cant}}
+ return{cob,rec,seg,corr,ya,neto:cob.map((v,i)=>v-corr[i]+dif[i]),pend,pn,pm,cant}}
 function transfer(neto){const P=[],Q=[];neto.forEach((v,i)=>{v=Math.round(v);if(v>0)P.push({i,v});else if(v<0)Q.push({i,v:-v})});P.sort((a,b)=>b.v-a.v);Q.sort((a,b)=>b.v-a.v);const T=[];let a=0,b=0;
  while(a<P.length&&b<Q.length){const x=Math.min(P[a].v,Q[b].v);if(x>0)T.push({de:P[a].i,a:Q[b].i,m:x});P[a].v-=x;Q[b].v-=x;if(!P[a].v)a++;if(!Q[b].v)b++}return T}
 function textoReparto(m){const r=reparto(m);const L=['*Reparto '+fm(m)+'*',''];
  cfg.socios.forEach((s,i)=>{if(!r.cob[i]&&!r.corr[i])return;const nt=Math.round(r.neto[i]);L.push(`${s}: cobró ${$m(r.cob[i])}, le toca ${$m(r.corr[i])}, ${nt>0?'pasa '+$m(nt):nt<0?'recibe '+$m(-nt):'queda justo'}`)});
  const T=transfer(r.neto);if(T.length){L.push('','Transferencias:');T.forEach(t=>L.push(`${soc(t.de)} → ${soc(t.a)}: ${$m(t.m)}`))}
+ if(r.ya.length){L.push('','Partes ya pagadas (descontadas de lo que falta pasar):');r.ya.forEach(t=>L.push(`${soc(t.de)} → ${soc(t.a)}: ${$m(t.m)} (${t.cliente})`))}
  if(r.rec.some(Boolean)){L.push('','Recargos (quedan para quien cobró):');cfg.socios.forEach((s,i)=>{if(r.rec[i])L.push(`${s}: ${$m(r.rec[i])}`)})}
  if(r.seg.some(Boolean)){L.push('','Seguro cobrado (va a la aseguradora):');cfg.socios.forEach((s,i)=>{if(r.seg[i])L.push(`${s}: ${$m(r.seg[i])}`)})}
  if(r.pend.length)L.push('',`Cuotas del mes sin cargar: ${r.pend.length} (${$m(r.pend.reduce((a,p)=>a+p.monto,0))})`);
@@ -198,8 +202,8 @@ async function copiar(t){try{await navigator.clipboard.writeText(t);return true}
 const quePago=x=>{const a=+x.cuota>0,b=+x.seguro>0;return a&&b?'Cuota + seguro':a?'Solo cuota':b?'Solo seguro':'Solo recargo'};
 function resumen(m){const n=cfg.socios.length,yo=+cfg.yo,corr=Array(n).fill(0),debo=Array(n).fill(0),meDeben=Array(n).fill(0);let seg=0,cobreYo=0,cant=0;
  for(const x of cobros){if(String(x.fecha).slice(0,7)!==m)continue;const c=byId[x.creditoId];if(!c)continue;cant++;const base=+x.cuota||0,rec=+x.recargo||0;seg+=+x.seguro||0;if(+x.cobro===yo)cobreYo+=base+rec+(+x.seguro||0);if(corr[+x.cobro]!=null)corr[+x.cobro]+=rec;
-  for(let i=0;i<n;i++){const s=base*(+(c.part||[])[i]||0)/100;corr[i]+=s;if(+x.cobro===yo&&i!==yo)debo[i]+=s}
-  if(+x.cobro!==yo)meDeben[+x.cobro]+=base*(+(c.part||[])[yo]||0)/100}
+  for(let i=0;i<n;i++){const s=base*(+(c.part||[])[i]||0)/100;corr[i]+=s;if(+x.cobro===yo&&i!==yo&&!yaPago(x,i))debo[i]+=s}
+  if(+x.cobro!==yo&&!yaPago(x,yo))meDeben[+x.cobro]+=base*(+(c.part||[])[yo]||0)/100}
  return{corr,debo,meDeben,seg,cobreYo,cant}}
 
 function header(){const r=resumen(mes);$('#ttl').textContent='Te entra en '+fm(mes);$('#hero').textContent=$m(r.corr[+cfg.yo]);
@@ -223,7 +227,7 @@ function fCapital(){abrir(`<h3>Aporte, reinversión o retiro</h3><form id="fcap"
  <p class="err w"></p><div class="btns w"><button class="btn alt" type="button" data-x="1">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>
  ${(capCfg.movs||[]).length?`<h2>Movimientos</h2><table>${[...capCfg.movs].sort((a,b)=>String(b.fecha).localeCompare(a.fecha)).map(m=>`<tr><td>${fd(m.fecha)} · ${esc(soc(m.socio))}<br><span class="note">${esc(TIPOS_CAP[m.tipo]||m.tipo)}${m.nota?' · '+esc(m.nota):''}</span></td><td class="num">${$m(m.monto)}<button class="mini" data-delcap="${esc(m.id)}">Borrar</button></td></tr>`).join('')}</table>`:''}`)}
 async function guardarCap(movs){capCfg={...capCfg,movs};await db.doc('config/capital').set(capCfg);render()}
-function vInicio(){const r=resumen(mes),yo=+cfg.yo,pag=creditos.filter(c=>activoSeg(c,hoy().slice(0,7))).reduce((a,c)=>a+segM(c),0);
+function vInicio(){const r=resumen(mes),yo=+cfg.yo,ya=reparto(mes).ya.filter(t=>t.de===yo||t.a===yo),pag=creditos.filter(c=>activoSeg(c,hoy().slice(0,7))).reduce((a,c)=>a+segM(c),0);
  const filas=cfg.socios.map((s,i)=>i===yo?'':`<tr><td>${esc(s)}</td><td class="num">${$m(r.debo[i])}</td><td class="num">${$m(r.meDeben[i])}</td><td class="num"><b>${$m(r.meDeben[i]-r.debo[i])}</b></td></tr>`).join('');
  const atr=creditos.map(c=>({c,e:est(c)})).filter(o=>!o.e.fin&&o.e.atr>0).sort((a,b)=>b.e.atr-a.e.atr);
  const pol=creditos.filter(c=>c.estado!=='cancelado'&&!sinP(c)&&c.seguro&&c.seguro.vencimiento).map(c=>({c,d:dias(hoy(),c.seguro.vencimiento)})).filter(o=>o.d<=30).sort((a,b)=>a.d-b.d);
@@ -246,7 +250,7 @@ function vInicio(){const r=resumen(mes),yo=+cfg.yo,pag=creditos.filter(c=>activo
  ${dep.length?`<h2>Cheques para depositar</h2>${dep.map(o=>itemH(o.x)).join('')}`:''}
  <h2>Este mes</h2><div class="grid3"><div class="stat"><span>Cobraste vos</span><b class="num">${$m(r.cobreYo)}</b></div><div class="stat"><span>Seguros cobrados</span><b class="num">${$m(r.seg)}</b></div><div class="stat"><span>Pago mensual a aseguradoras</span><b class="num">${$m(pag)}</b></div></div>
  <h2>Cuentas con socios</h2><div class="pk"><table><tr><th>Socio</th><th>Le pasás</th><th>Te pasa</th><th>Neto</th></tr>${filas}</table>
- <p class="note">Neto positivo: te tiene que pasar plata. Negativo: se la pasás vos. El recargo por mora no se reparte: queda para el que cobra.</p></div>
+ <p class="note">Neto positivo: te tiene que pasar plata. Negativo: se la pasás vos. El recargo por mora no se reparte: queda para el que cobra.${ya.length?`<br>Ya descontado, porque esa parte ya se pagó: ${ya.map(t=>`${esc(soc(t.de))} → ${esc(soc(t.a))} ${$m(t.m)} (${esc(t.cliente)})`).join(' · ')}.`:''}</p></div>
  <h2>Atrasados</h2>${atr.length?atr.map(o=>item(o.c,o.e)).join(''):'<p class="empty">Nadie atrasado hoy.</p>'}
  <h2>Pólizas por vencer</h2>${pol.length?pol.map(o=>`<button class="item" data-seg="${esc(o.c.id)}"><div class="l1"><span>${esc(o.c.cliente)}</span><span class="tag ${o.d<0?'red':'pink'}">${o.d<0?'Vencida':'En '+o.d+' días'}</span></div><div class="l2"><span>${esc(o.c.seguro.aseguradora)} · ${esc(o.c.dominio)}</span><span>${fd(o.c.seguro.vencimiento)}</span></div></button>`).join(''):'<p class="empty">Ninguna póliza vence en los próximos 30 días.</p>'}`}
 
@@ -274,11 +278,12 @@ function vCobros(){const L=cobros.filter(x=>String(x.fecha).slice(0,7)===mes).so
  const pend=[...r.pend].sort((a,b)=>(+a.c.admin)-(+b.c.admin)||String(a.v).localeCompare(b.v));
  return `<h2>Reparto de ${fm(mes)}</h2><div class="pk" style="overflow-x:auto"><table><tr><th>Socio</th><th>Cobró</th><th>Le toca</th><th>Neto</th><th>Sin cargar</th></tr>${filas||'<tr><td colspan="5">Sin cobros cargados.</td></tr>'}</table>
  ${T.length?`<p><b>Transferencias:</b><br>${T.map(t=>`${esc(soc(t.de))} → ${esc(soc(t.a))}: <b class="num">${$m(t.m)}</b>`).join('<br>')}</p>`:''}
+ ${r.ya.length?`<p class="note"><b>Partes ya pagadas</b> (descontadas del neto):<br>${r.ya.map(t=>`${esc(soc(t.de))} → ${esc(soc(t.a))}: ${$m(t.m)} · ${esc(t.cliente)}`).join('<br>')}</p>`:''}
  <p class="note">Cuenta solo los cobros cargados (cuotas, intereses y capital). "Sin cargar": cuotas del mes que administra cada uno y todavía no tienen cobro. Aparte, no se reparten:<br>Recargos (quedan al que cobró): ${ap.join(' · ')||'ninguno'}<br>Seguro cobrado (va a la aseguradora): ${sp.join(' · ')||'ninguno'}</p></div>
  <div class="btns"><button class="btn" data-sh="reparto">Compartir reparto (WhatsApp)</button><button class="btn alt" data-wa="1">Copiar</button></div><p class="note" id="waok"></p>
  ${pend.length?`<h2>Cuotas de ${fm(mes)} sin cargar</h2>${shB('cobrar')}${pend.map(p=>`<button class="item" data-cob="${esc(p.c.id)}"><div class="l1"><span>${esc(p.c.cliente)}</span><span class="num">${$m(p.monto)}</span></div><div class="l2"><span>${esInt(p.c)?'Interés':'Cuota'} ${p.k} · vence ${fd(p.v)}</span><span>${esc(soc(p.c.admin))}</span></div></button>`).join('')}`:''}
  <h2>Cobros de ${fm(mes)}</h2><p class="note">${L.length} cobros · total recibido ${$m(tot)}</p>${L.length?shB('cobros'):''}
- ${L.length?L.map(x=>{const c=byId[x.creditoId]||{};return `<button class="item" data-k="${esc(x.id)}"><div class="l1"><span>${esc(c.cliente||'Crédito borrado')}</span><span class="num">${$m((+x.cuota||0)+(+x.seguro||0)+(+x.recargo||0))}</span></div><div class="l2"><span>${fd(x.fecha)} · ${esInt(c)?(+x.interes?'interés '+esc(x.nroCuota):'')+(+x.capital?' capital '+$m(x.capital):''):'cuota '+esc(x.nroCuota)+(x.completa===false?' (parte)':'')} · ${quePago(x)}${+x.recargo>0?' + recargo':''}</span><span>${esc(x.medio)}</span></div><div class="l2"><span>Cobró ${esc(soc(x.cobro))}</span></div></button>`}).join(''):'<p class="empty">Sin cobros este mes. Tocá + para registrar uno.</p>'}`}
+ ${L.length?L.map(x=>{const c=byId[x.creditoId]||{};return `<button class="item" data-k="${esc(x.id)}"><div class="l1"><span>${esc(c.cliente||'Crédito borrado')}</span><span class="num">${$m((+x.cuota||0)+(+x.seguro||0)+(+x.recargo||0))}</span></div><div class="l2"><span>${fd(x.fecha)} · ${esInt(c)?(+x.interes?'interés '+esc(x.nroCuota):'')+(+x.capital?' capital '+$m(x.capital):''):'cuota '+esc(x.nroCuota)+(x.completa===false?' (parte)':'')} · ${quePago(x)}${+x.recargo>0?' + recargo':''}</span><span>${esc(x.medio)}</span></div><div class="l2"><span>Cobró ${esc(soc(x.cobro))}${nomPag(x).length?' · ya recibió su parte: '+esc(nomPag(x).join(', ')):''}</span></div></button>`}).join(''):'<p class="empty">Sin cobros este mes. Tocá + para registrar uno.</p>'}`}
 
 // Un cheque se puede depositar desde su fecha de pago y tiene 30 días desde ahí para no vencerse.
 const chEst=x=>{if(x.estado!=='En cartera')return'otro';const d=dias(hoy(),x.fechaPago);return d>0?'antes':d>=-23?'aldia':d>=-30?'porvencer':'vencido'};
@@ -529,15 +534,20 @@ function fCobro(id,cid){const x=cobros.find(k=>k.id===id)||{fecha:hoy(),creditoI
  <label>Medio<select name="medio">${['Transferencia','Efectivo'].map(o=>`<option ${o===x.medio?'selected':''}>${o}</option>`).join('')}</select></label>
  <label class="w">Cobró<select name="cobro">${cfg.socios.map((n,i)=>`<option value="${i}" ${+x.cobro===i?'selected':''}>${esc(n)}</option>`).join('')}</select></label>
  <label class="w chk"><input type="checkbox" name="completa" ${x.completa!==false?'checked':''}> Con este pago la cuota queda saldada</label>
+ <div class="w" id="py"><b>¿Quién ya recibió su parte?</b><span class="note" style="display:block">Lo que marques no entra en lo que falta pasar.</span>${cfg.socios.map((n,i)=>`<label class="w chk"><input type="checkbox" name="pg${i}" ${yaPago(x,i)?'checked':''}> <span>${esc(n)}</span></label>`).join('')}</div>
  <div class="calc" id="kc"></div>
  <label class="w">Nota<input name="nota" value="${esc(x.nota)}"></label>
  <p class="err w" id="ke"></p>
  <div class="btns w">${id?`<button class="btn del" type="button" data-delk="${esc(id)}">Eliminar</button>`:''}<button class="btn alt" type="button" data-x="1">Cancelar</button><button class="btn" type="submit">Guardar</button></div></form>`);
  if(!id&&x.creditoId)autoK(true);else{tipoK();calcK()}}
+// Solo se puede marcar a los socios que tienen parte en el crédito y no son el que cobró.
+function pagK(){const f=$('#fk'),c=byId[f.elements.creditoId.value],b=esInt(c)?(+f.elements.interes.value||0)+(+f.elements.capital.value||0):+f.elements.cuota.value||0;let hay=false;
+ cfg.socios.forEach((s,i)=>{const p=c?+(c.part||[])[i]||0:0,ok=p>0&&i!==+f.elements.cobro.value,e=f.elements['pg'+i];e.closest('label').hidden=!ok;if(ok)hay=true;e.nextElementSibling.textContent=`${s} · ${$m(b*p/100)}`});$('#py').hidden=!hay}
+const leerPag=f=>cfg.socios.map((_,i)=>i).filter(i=>{const e=f.elements['pg'+i];return e.checked&&!e.closest('label').hidden});
 function tipoK(){const f=$('#fk');if(!f)return;const c=byId[f.elements.creditoId.value],i=esInt(c),ns=sinP(c)&&!(+(cobros.find(k=>k.id===f.dataset.id)||{}).seguro);f.querySelectorAll('.cs').forEach(e=>e.hidden=ns);f.querySelectorAll('.fija').forEach(e=>e.hidden=i);f.querySelectorAll('.int').forEach(e=>e.hidden=!i)}
 
 function autoK(llenar){const f=$('#fk');tipoK();const c=byId[f.elements.creditoId.value];if(!c){calcK();return}
- if(llenar){const e=est(c);delete f.dataset.ck;f.elements.recargo.value=0;f.elements.seguro.value=segM(c)||0;
+ if(llenar){const e=est(c);delete f.dataset.ck;cfg.socios.forEach((_,i)=>f.elements['pg'+i].checked=false);f.elements.recargo.value=0;f.elements.seguro.value=segM(c)||0;
   if(esInt(c)){f.elements.nroCuota.value=e.fin?'':e.prox;f.elements.interes.value=interesDe(c)||'';f.elements.capital.value='';f.elements.cuota.value=''}
   else{f.elements.nroCuota.value=e.prox<=c.cuotas?e.prox:'';f.elements.cuota.value=(e.prox<=c.cuotas?estCuota(c,e.prox).falta:0)||c.valorCuota||''}}
  marcar();calcK()}
@@ -548,7 +558,7 @@ function marcar(){const f=$('#fk');if(!f||f.dataset.ck)return;const c=byId[f.ele
 // Recargo sugerido: solo se muestra; el recargo lo cargás vos.
 function sugerir(){const f=$('#fk');const c=byId[f.elements.creditoId.value];if(!c)return 0;const n=+f.elements.nroCuota.value;if(!n||!c.primeraCuota)return 0;const v=venceC(c,n);const d=dias(v,f.elements.fecha.value||hoy());
  return d>+cfg.gracia?Math.round(cuotaAct(c)*cfg.recargo/100):0}
-function calcK(){const f=$('#fk');if(!f)return;const c=byId[f.elements.creditoId.value];const g=n=>+f.elements[n].value||0;const ei=esInt(c);const prin=ei?g('interes')+g('capital'):g('cuota');
+function calcK(){const f=$('#fk');if(!f)return;pagK();const c=byId[f.elements.creditoId.value];const g=n=>+f.elements[n].value||0;const ei=esInt(c);const prin=ei?g('interes')+g('capital'):g('cuota');
  const tot=prin+g('seguro')+g('recargo');let txt=`Total recibido <b class="num">${$m(tot)}</b> · ${quePago({cuota:prin,seguro:g('seguro')})}`;
  if(c){const n=g('nroCuota');
   if(n&&c.primeraCuota){const v=venceC(c,n);const d=dias(v,f.elements.fecha.value||hoy());const sg=sugerir();
@@ -620,7 +630,7 @@ document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target
    seguro:{...(viejo.seguro||{}),aseguradora:v('aseguradora'),poliza:v('poliza'),cobertura:v('cobertura'),vencimiento:v('vencimiento'),cobroCliente:sg,pagoAseguradora:sg,alta:v('segAlta'),baja:v('segBaja')},ficha:{familia:v('fFam'),otros:v('fOtros'),ingreso:+v('fIng')||'',hogar:+v('fHog')||'',trabajo:v('fTrab'),tipo:v('fTipo'),antiguedad:v('fAnt'),impresion:v('fImp'),obs:v('fObs'),contNombre:v('fCn'),contRel:v('fCr'),contTel:v('fCt')},creado:viejo.creado||Date.now()};
   await guardar('creditos',id,obj);cerrar();if(byId[id])detalle(id);else detalleLuego=id}
  else if(f.id==='fk'){if(!v('creditoId'))throw'Elegí el crédito.';const id=f.dataset.id||uid(),viejo=cobros.find(k=>k.id===id)||{};const c=byId[v('creditoId')];
-  const obj={...viejo,id,creditoId:v('creditoId'),fecha:v('fecha'),nroCuota:+v('nroCuota')||0,cuota:+v('cuota')||0,seguro:+v('seguro')||0,recargo:+v('recargo')||0,medio:v('medio'),cobro:+v('cobro'),nota:v('nota'),completa:!!f.elements.completa.checked,creado:viejo.creado||Date.now()};
+  const obj={...viejo,id,creditoId:v('creditoId'),fecha:v('fecha'),nroCuota:+v('nroCuota')||0,cuota:+v('cuota')||0,seguro:+v('seguro')||0,recargo:+v('recargo')||0,medio:v('medio'),cobro:+v('cobro'),nota:v('nota'),completa:!!f.elements.completa.checked,pagados:leerPag(f),creado:viejo.creado||Date.now()};
   if(esInt(c)){obj.interes=+v('interes')||0;obj.capital=+v('capital')||0;obj.cuota=obj.interes+obj.capital;if(!obj.interes)obj.nroCuota=0;
    const sal=saldoDe(c)+(+viejo.capital||0);if(obj.capital>sal+1)throw`El capital devuelto supera el saldo (${$m(sal)}).`}
   else{delete obj.interes;delete obj.capital}
